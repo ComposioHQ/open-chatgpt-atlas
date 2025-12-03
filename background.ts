@@ -13,16 +13,14 @@ const memory: BrowserMemory = {
   sessionData: {}
 };
 
+// Track if browser operations should be aborted
+let shouldAbortOperations = false;
+
+// Set side panel to open automatically on extension icon click
+// The side panel will be per-tab by default when using tabId
 chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch((error: Error) => console.error(error));
-
-// Listen for extension icon clicks
-chrome.action.onClicked.addListener((tab) => {
-  if (tab.id) {
-    chrome.sidePanel.open({ tabId: tab.id });
-  }
-});
 
 // Track page visits for memory
 chrome.webNavigation.onCompleted.addListener((details) => {
@@ -133,10 +131,30 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     return true;
   }
 
+  // Abort all browser operations
+  if (request.type === 'ABORT_ALL_BROWSER_OPERATIONS') {
+    console.log('🛑 ABORT_ALL_BROWSER_OPERATIONS received');
+    shouldAbortOperations = true;
+    // Reset the abort flag after a short delay to allow for new operations
+    setTimeout(() => {
+      shouldAbortOperations = false;
+      console.log('✅ Abort flag cleared - ready for new operations');
+    }, 1000);
+    sendResponse({ success: true });
+    return true;
+  }
+
   // Execute action on page
   if (request.type === 'EXECUTE_ACTION') {
     (async () => {
       try {
+        // Check if operations should be aborted
+        if (shouldAbortOperations) {
+          console.log('⚠️ Operation aborted by user');
+          sendResponse({ success: false, error: 'Operation aborted by user', aborted: true });
+          return;
+        }
+
         const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
         if (tabs[0]?.id) {
           await ensureContentScript(tabs[0].id);
@@ -241,7 +259,38 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
           quality: 80
         });
 
-        sendResponse({ success: true, screenshot: dataUrl });
+        // Get viewport dimensions from the tab
+        const viewport = await chrome.tabs.sendMessage(activeTab.id!, {
+          type: 'GET_VIEWPORT_SIZE'
+        }).catch(() => ({ width: 1280, height: 800 })); // Fallback dimensions
+
+        // Check if auto-save screenshots is enabled
+        const settings = await chrome.storage.local.get(['atlasSettings']);
+        if (settings.atlasSettings?.autoSaveScreenshots) {
+          try {
+            // Generate filename with timestamp
+            const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+            const filename = `atlas-screenshot-${timestamp}.png`;
+
+            // Save screenshot to Downloads folder
+            await chrome.downloads.download({
+              url: dataUrl,
+              filename: filename,
+              saveAs: false // Auto-save without prompting
+            });
+
+            console.log(`📸 Screenshot auto-saved: ${filename}`);
+          } catch (downloadError) {
+            console.error('❌ Failed to auto-save screenshot:', downloadError);
+            // Don't fail the screenshot operation if download fails
+          }
+        }
+
+        sendResponse({
+          success: true,
+          screenshot: dataUrl,
+          viewport: viewport
+        });
       } catch (error) {
         console.error('❌ Screenshot capture error:', error);
 
@@ -264,6 +313,13 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   if (request.type === 'NAVIGATE') {
     (async () => {
       try {
+        // Check if operations should be aborted
+        if (shouldAbortOperations) {
+          console.log('⚠️ Navigation aborted by user');
+          sendResponse({ success: false, error: 'Navigation aborted by user', aborted: true });
+          return;
+        }
+
         const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
         if (tabs[0]?.id) {
           await chrome.tabs.update(tabs[0].id, { url: request.url });

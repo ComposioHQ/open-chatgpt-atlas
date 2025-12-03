@@ -2,13 +2,76 @@
 import { z } from 'zod';
 
 export type ToolMode = 'tool-router';
+export type Provider = 'anthropic' | 'google';
+
+export type ProtocolType = 'mcp' | 'a2a';
+
+export interface MCPServerConfig {
+  id: string;
+  name: string;
+  url: string;
+  apiKey?: string;
+  enabled: boolean;
+  protocol?: ProtocolType; // Protocol type: 'mcp' or 'a2a'
+  isTrusted?: boolean; // From ANS marketplace
+  isCustom?: boolean; // User-added custom server
+  protocolExtension?: {
+    mcp?: {
+      remotes?: Array<{ url: string }>;
+    };
+    mcp1?: {
+      url?: string;
+      remotes?: Array<{ url: string }>;
+    };
+  };
+  businessInfo?: {
+    description?: string;
+    category?: string;
+    location?: string;
+    website?: string;
+    rating?: number;
+  };
+}
+
+export interface SiteInstruction {
+  id: string;
+  domainPattern: string; // e.g., "*.atlassian.net" or "confluence.company.com"
+  instructions: string; // Custom instructions for this site
+  enabled: boolean;
+}
+
+export interface ServiceMapping {
+  id: string;
+  urlPattern: string;        // e.g., "*.jira.atlassian.net" or "jira.atlassian.net"
+  serviceType: 'mcp' | 'a2a';
+  serviceId: string;         // Server/Agent ID from discovery
+  serviceName: string;       // Display name
+  serviceUrl: string;        // MCP/A2A endpoint URL
+  enabled: boolean;          // Active checkbox
+  createdAt: number;
+}
 
 export interface Settings {
-  provider: 'google';
+  provider: Provider;
   apiKey: string;
   model: string;
   toolMode?: ToolMode;
   composioApiKey?: string;
+  enableScreenshots?: boolean;
+  customBaseUrl?: string; // Custom provider URL
+  customModelName?: string; // Custom model name when model is 'custom'
+  mcpEnabled?: boolean; // Enable custom MCP servers
+  mcpServers?: MCPServerConfig[]; // List of MCP servers to connect to
+  ansApiToken?: string; // ANS API authentication token (optional)
+  siteInstructions?: SiteInstruction[]; // Site-specific custom instructions
+  autoSaveScreenshots?: boolean; // Automatically save screenshots to Downloads folder
+  serviceMappings?: ServiceMapping[]; // Site-specific service mappings (MCP/A2A)
+
+  // Conversation History Settings
+  conversationHistoryLength?: number; // Number of messages to keep in initial history (default: 10)
+  conversationLoopHistoryLength?: number; // Max messages during tool execution loops (default: 15)
+  enableConversationPersistence?: boolean; // Save conversations to chrome.storage (default: true)
+  enableSmartSummarization?: boolean; // Automatically summarize old messages (default: true)
 }
 
 export interface ComposioSession {
@@ -33,6 +96,7 @@ export interface Message {
   role: 'user' | 'assistant';
   content: string;
   toolCalls?: GeminiFunctionCall[];
+  audioLink?: string; // URL to audio file (e.g., MP3 from music generation)
 }
 
 export interface PageContext {
@@ -100,6 +164,30 @@ export interface ToolResult {
 export interface MCPClient {
   tools(): Promise<Record<string, any>>;
   close(): Promise<void>;
+}
+
+/**
+ * MCP Connection tracking - maps server ID to client instance
+ */
+export interface MCPConnection {
+  serverId: string;
+  serverName: string;
+  serverUrl: string;
+  client: MCPClient;
+  tools: Record<string, any>;
+  connected: boolean;
+  connecting?: boolean; // True when connection is in progress (before client.tools() completes)
+  error?: string;
+}
+
+/**
+ * MCP Tool metadata with origin tracking
+ */
+export interface MCPToolWithOrigin {
+  serverId: string;
+  serverName: string;
+  serverUrl: string;
+  toolDefinition: any;
 }
 
 /**
