@@ -10,7 +10,8 @@ let browserManager: BrowserManager;
 let store: Store<Record<string, unknown>>;
 
 async function createApplication() {
-  const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+  // Check if vite dev server is running to determine dev mode
+  const isDev = process.env.VITE_DEV_SERVER_URL !== undefined;
   // Initialize store on first app ready (to handle ESM import)
   if (!store) {
     const StoreModule = await import('electron-store');
@@ -42,7 +43,12 @@ async function createApplication() {
     }
     mainWindow.webContents.openDevTools();
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+    // Use app.getAppPath() for proper asar archive support
+    const indexPath = join(app.getAppPath(), 'dist/renderer/index.html');
+    console.log('Loading file from:', indexPath);
+    mainWindow.loadFile(indexPath);
+    // Open dev tools in production to debug
+    mainWindow.webContents.openDevTools();
   }
 
   // Debug: log what's being loaded

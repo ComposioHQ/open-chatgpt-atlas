@@ -2,13 +2,55 @@
 import { z } from 'zod';
 
 export type ToolMode = 'tool-router';
+export type Provider = 'anthropic' | 'google';
+
+export type ProtocolType = 'mcp' | 'a2a';
+
+export interface MCPServerConfig {
+  id: string;
+  name: string;
+  url: string;
+  apiKey?: string;
+  enabled: boolean;
+  protocol?: ProtocolType; // Protocol type: 'mcp' or 'a2a'
+  isTrusted?: boolean; // From ANS marketplace
+  isCustom?: boolean; // User-added custom server
+  businessInfo?: {
+    description?: string;
+    category?: string;
+    location?: string;
+    website?: string;
+    rating?: number;
+  };
+}
+
+export interface SiteInstruction {
+  id: string;
+  domainPattern: string; // e.g., "*.atlassian.net" or "confluence.company.com"
+  instructions: string; // Custom instructions for this site
+  enabled: boolean;
+}
 
 export interface Settings {
-  provider: 'google';
+  provider: Provider;
   apiKey: string;
   model: string;
   toolMode?: ToolMode;
   composioApiKey?: string;
+  enableScreenshots?: boolean;
+  customBaseUrl?: string; // Custom provider URL
+  customModelName?: string; // Custom model name when model is 'custom'
+  mcpEnabled?: boolean; // Enable custom MCP servers
+  mcpServers?: MCPServerConfig[]; // List of MCP servers to connect to
+  ansApiToken?: string; // ANS API authentication token (optional)
+  siteInstructions?: SiteInstruction[]; // Site-specific custom instructions
+  autoSaveScreenshots?: boolean; // Automatically save screenshots to Downloads folder
+
+  // Conversation History Settings
+  conversationHistoryLength?: number; // Number of messages to keep in initial history (default: 10)
+  conversationLoopHistoryLength?: number; // Max messages during tool execution loops (default: 15)
+  enableConversationPersistence?: boolean; // Save conversations to chrome.storage (default: true)
+  enableSmartSummarization?: boolean; // Automatically summarize old messages (default: true)
 }
 
 export interface ComposioSession {
@@ -100,6 +142,29 @@ export interface ToolResult {
 export interface MCPClient {
   tools(): Promise<Record<string, any>>;
   close(): Promise<void>;
+}
+
+/**
+ * MCP Connection tracking - maps server ID to client instance
+ */
+export interface MCPConnection {
+  serverId: string;
+  serverName: string;
+  serverUrl: string;
+  client: MCPClient;
+  tools: Record<string, any>;
+  connected: boolean;
+  error?: string;
+}
+
+/**
+ * MCP Tool metadata with origin tracking
+ */
+export interface MCPToolWithOrigin {
+  serverId: string;
+  serverName: string;
+  serverUrl: string;
+  toolDefinition: any;
 }
 
 /**

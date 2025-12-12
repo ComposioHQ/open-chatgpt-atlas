@@ -18,9 +18,11 @@ export interface Message {
 }
 
 export interface Settings {
+  provider?: 'anthropic';
   googleApiKey: string;
   composioApiKey?: string;
   model: string;
+  customBaseUrl?: string;
 }
 
 export interface BrowserAction {
@@ -56,7 +58,9 @@ export const MessageSchema = z.object({
 export const ChatHistorySchema = z.array(MessageSchema);
 
 export const SettingsSchema = z.object({
+  provider: z.enum(['anthropic']).optional(),
   googleApiKey: z.string(),
   composioApiKey: z.string().optional(),
   model: z.string(),
+  customBaseUrl: z.string().optional(),
 });

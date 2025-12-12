@@ -6,9 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:electron": "cd electron-browser && npm install && npm run build",
+    "electron": "cd electron-browser && npm start",
+    "electron:dev": "cd electron-browser && npm run dev"
   },
   "dependencies": {
+    "@a2a-js/sdk": "^0.3.5",
     "@ai-sdk/anthropic": "^2.0.35",
     "@ai-sdk/google": "^2.0.23",
     "@ai-sdk/openai": "^2.0.53",
