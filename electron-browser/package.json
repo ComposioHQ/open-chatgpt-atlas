@@ -1,9 +1,9 @@
 {
-  "name": "atlas-electron-browser",
+  "name": "godaddy-ans-desktop",
   "version": "1.0.0",
-  "description": "Electron desktop version of Open ChatGPT Atlas",
+  "description": "GoDaddy ANS Desktop - AI-powered desktop assistant",
   "main": "dist/main/index.js",
-  "author": "Atlas Team",
+  "author": "GoDaddy ANS Team",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
@@ -12,8 +12,10 @@
     "package": "vite build && electron-builder --mac"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^2.0.44",
     "@ai-sdk/google": "^2.0.23",
     "@ai-sdk/mcp": "^0.0.5",
+    "@ai-sdk/openai": "^2.0.67",
     "@composio/vercel": "^0.2.14",
     "@modelcontextprotocol/sdk": "^1.0.4",
     "ai": "^5.0.76",
@@ -37,8 +39,8 @@
     "vite-plugin-electron-renderer": "^0.14.5"
   },
   "build": {
-    "appId": "com.atlas.electron.browser",
-    "productName": "Atlas Browser",
+    "appId": "com.godaddy.ans.desktop",
+    "productName": "GoDaddy ANS Desktop",
     "mac": {
       "category": "public.app-category.productivity",
       "target": [
