@@ -24,10 +24,33 @@ export interface PageContext {
 export class ComputerUseService {
   private browserView: BrowserView | null = null;
   private apiKey: string = '';
+  private provider: string = 'google';
+  private model: string = 'gemini-2.5-computer-use-preview-10-2025';
+  private baseUrl?: string;
 
-  constructor(browserView: BrowserView, apiKey: string) {
+  constructor(
+    browserView: BrowserView,
+    apiKey: string,
+    provider: string = 'google',
+    model?: string,
+    baseUrl?: string
+  ) {
     this.browserView = browserView;
     this.apiKey = apiKey;
+    this.provider = provider;
+    this.baseUrl = baseUrl;
+
+    // Set model based on provider if not specified
+    // NOTE: ComputerUseService is ONLY for Gemini, not Anthropic
+    if (provider === 'anthropic') {
+      throw new Error('ComputerUseService is only for Gemini. Use browser tools for Anthropic.');
+    }
+    
+    if (model) {
+      this.model = model;
+    } else {
+      this.model = 'gemini-2.5-computer-use-preview-10-2025';
+    }
   }
 
   /**
@@ -270,7 +293,8 @@ export class ComputerUseService {
   }
 
   /**
-   * Stream chat with Gemini Computer Use model
+   * Stream chat with Computer Use (Gemini only)
+   * NOTE: ComputerUseService is ONLY for Gemini. Anthropic should use browser tools instead.
    */
   async *streamWithComputerUse(
     userMessage: string,
@@ -280,6 +304,21 @@ export class ComputerUseService {
       throw new Error('API key not configured');
     }
 
+    // ComputerUseService is only for Gemini
+    if (this.provider === 'anthropic') {
+      throw new Error('ComputerUseService is only for Gemini. Use browser tools (streamAnthropicWithBrowserTools) for Anthropic.');
+    }
+
+    yield* this.streamWithGemini(userMessage, messageHistory);
+  }
+
+  /**
+   * Stream chat with Gemini Computer Use model
+   */
+  private async *streamWithGemini(
+    userMessage: string,
+    messageHistory: Array<{ role: string; content: string }>
+  ): AsyncGenerator<any> {
     // Capture initial screenshot
     let screenshot = await this.captureScreenshot();
     let pageContext = await this.getPageContext();
@@ -335,15 +374,15 @@ export class ComputerUseService {
         ]
       };
 
-      const model = 'gemini-2.5-computer-use-preview-10-2025';
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${this.apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody)
-        }
-      );
+      // Use custom baseUrl if provided, otherwise use default Google API
+      const baseUrl = this.baseUrl || 'https://generativelanguage.googleapis.com';
+      const apiUrl = `${baseUrl}/v1beta/models/${this.model}:generateContent?key=${this.apiKey}`;
+      
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody)
+      });
 
       if (!response.ok) {
         throw new Error(`Gemini API error: ${response.statusText}`);
@@ -462,4 +501,7 @@ export class ComputerUseService {
 
     yield { type: 'complete', content: responseText };
   }
+
+  // NOTE: streamWithAnthropic method has been removed.
+  // ComputerUseService is ONLY for Gemini. Anthropic should use browser tools (streamAnthropicWithBrowserTools) instead.
 }

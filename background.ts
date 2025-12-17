@@ -1,5 +1,81 @@
 // Background service worker for the extension
 
+/**
+ * Maximum size for the longest edge of screenshots.
+ * This ensures Claude won't resize the image further internally.
+ */
+const MAX_SCREENSHOT_LONG_EDGE = 1280;
+
+/**
+ * Resize a screenshot to ensure the longest edge is under MAX_SCREENSHOT_LONG_EDGE.
+ * Maintains aspect ratio. Returns original if already small enough.
+ */
+async function resizeScreenshot(
+  dataUrl: string
+): Promise<{ dataUrl: string; width: number; height: number; wasResized: boolean }> {
+  try {
+    // Extract base64 data from data URL
+    const base64Data = dataUrl.split(',')[1];
+
+    // Convert base64 to blob
+    const byteCharacters = atob(base64Data);
+    const byteNumbers = new Array(byteCharacters.length);
+    for (let i = 0; i < byteCharacters.length; i++) {
+      byteNumbers[i] = byteCharacters.charCodeAt(i);
+    }
+    const byteArray = new Uint8Array(byteNumbers);
+    const blob = new Blob([byteArray], { type: 'image/png' });
+
+    // Create ImageBitmap to get dimensions
+    const imageBitmap = await createImageBitmap(blob);
+    const originalWidth = imageBitmap.width;
+    const originalHeight = imageBitmap.height;
+
+    // Check if resize is needed
+    const longestEdge = Math.max(originalWidth, originalHeight);
+    if (longestEdge <= MAX_SCREENSHOT_LONG_EDGE) {
+      console.log(`📐 Screenshot ${originalWidth}×${originalHeight} is under ${MAX_SCREENSHOT_LONG_EDGE}px, no resize needed`);
+      imageBitmap.close();
+      return { dataUrl, width: originalWidth, height: originalHeight, wasResized: false };
+    }
+
+    // Calculate scale to fit within limit
+    const scale = MAX_SCREENSHOT_LONG_EDGE / longestEdge;
+    const targetWidth = Math.round(originalWidth * scale);
+    const targetHeight = Math.round(originalHeight * scale);
+
+    console.log(`📐 Resizing screenshot from ${originalWidth}×${originalHeight} to ${targetWidth}×${targetHeight}`);
+
+    // Use OffscreenCanvas to resize
+    const canvas = new OffscreenCanvas(targetWidth, targetHeight);
+    const ctx = canvas.getContext('2d');
+
+    if (!ctx) {
+      console.warn('⚠️ Could not get canvas context, returning original');
+      imageBitmap.close();
+      return { dataUrl, width: originalWidth, height: originalHeight, wasResized: false };
+    }
+
+    // Draw resized image
+    ctx.drawImage(imageBitmap, 0, 0, targetWidth, targetHeight);
+    imageBitmap.close(); // Free memory
+
+    // Convert to blob then data URL
+    const resizedBlob = await canvas.convertToBlob({ type: 'image/png' });
+    const arrayBuffer = await resizedBlob.arrayBuffer();
+    const resizedBase64 = btoa(
+      new Uint8Array(arrayBuffer).reduce((data, byte) => data + String.fromCharCode(byte), '')
+    );
+    const resizedDataUrl = `data:image/png;base64,${resizedBase64}`;
+
+    console.log(`✅ Screenshot resized to ${targetWidth}×${targetHeight}`);
+    return { dataUrl: resizedDataUrl, width: targetWidth, height: targetHeight, wasResized: true };
+  } catch (error) {
+    console.error('❌ Failed to resize screenshot:', error);
+    return { dataUrl, width: 1280, height: 720, wasResized: false };
+  }
+}
+
 // Memory store for browser context
 interface BrowserMemory {
   recentPages: Array<{ url: string; title: string; timestamp: number; context?: any }>;
@@ -13,16 +89,165 @@ const memory: BrowserMemory = {
   sessionData: {}
 };
 
-chrome.sidePanel
-  .setPanelBehavior({ openPanelOnActionClick: true })
-  .catch((error: Error) => console.error(error));
+// Track if browser operations should be aborted (per-tab)
+const tabAbortFlags: Record<number, boolean> = {};
 
-// Listen for extension icon clicks
-chrome.action.onClicked.addListener((tab) => {
+// Track which tabs have the extension enabled
+const enabledTabs: Set<number> = new Set();
+
+// Helper functions for per-tab abort flags
+function setTabAbortFlag(tabId: number, value: boolean) {
+  tabAbortFlags[tabId] = value;
+  console.log(`🛑 Tab ${tabId} abort flag set to ${value}`);
+}
+
+function getTabAbortFlag(tabId: number): boolean {
+  return tabAbortFlags[tabId] || false;
+}
+
+function clearTabAbortFlag(tabId: number) {
+  delete tabAbortFlags[tabId];
+  console.log(`✅ Tab ${tabId} abort flag cleared`);
+}
+
+// Helper functions for tab activation state
+function isTabEnabled(tabId: number): boolean {
+  return enabledTabs.has(tabId);
+}
+
+function enableTab(tabId: number) {
+  enabledTabs.add(tabId);
+  console.log(`✅ Extension enabled for tab ${tabId}`);
+}
+
+async function disableTab(tabId: number) {
+  enabledTabs.delete(tabId);
+
+  // Disable sidepanel for this tab
+  try {
+    await chrome.sidePanel.setOptions({
+      tabId,
+      enabled: false
+    });
+  } catch (error) {
+    console.error(`Failed to disable sidepanel for tab ${tabId}:`, error);
+  }
+
+  console.log(`❌ Extension disabled for tab ${tabId}`);
+}
+
+// Inject content script into a tab
+async function injectContentScript(tabId: number): Promise<void> {
+  try {
+    // Check if content script is already injected by trying to ping it
+    try {
+      await chrome.tabs.sendMessage(tabId, { type: 'PING' });
+      console.log(`Content script already injected in tab ${tabId}`);
+      return;
+    } catch {
+      // Content script not found, proceed with injection
+    }
+
+    // Inject the content script
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content.js']
+    });
+
+    // Wait a bit for the script to initialize
+    await new Promise(resolve => setTimeout(resolve, 200));
+    console.log(`✅ Content script injected into tab ${tabId}`);
+  } catch (error) {
+    console.error(`Failed to inject content script into tab ${tabId}:`, error);
+  }
+}
+
+// Cleanup on tab removal
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  console.log(`🗑️ Tab ${tabId} removed, cleaning up background resources`);
+  clearTabAbortFlag(tabId);
+  await disableTab(tabId);
+  // Cleanup old memory entries (keep last 24 hours)
+  memory.recentPages = memory.recentPages.filter(page =>
+    page.timestamp > Date.now() - 24 * 60 * 60 * 1000
+  );
+});
+
+// Track if sidepanel options have been initialized
+let sidepanelInitialized = false;
+
+// Initialize global sidepanel options (disabled by default)
+async function initializeSidepanel() {
+  if (sidepanelInitialized) return;
+
+  try {
+    // Set sidepanel globally but disabled - it will be enabled per-tab
+    await chrome.sidePanel.setOptions({
+      path: "sidepanel.html",
+      enabled: false
+    });
+    sidepanelInitialized = true;
+    console.log('Sidepanel options initialized globally (disabled by default)');
+  } catch (error) {
+    console.error('Failed to initialize sidepanel options:', error);
+  }
+}
+
+// CRITICAL: Register click handler synchronously at top level
+// This ensures the handler is ready immediately when the service worker wakes up
+// If this is registered after async operations, clicks during worker startup may be lost
+chrome.action.onClicked.addListener(async (tab) => {
   if (tab.id) {
-    chrome.sidePanel.open({ tabId: tab.id });
+    // Check if extension is already enabled for this tab
+    const isEnabled = isTabEnabled(tab.id);
+
+    if (!isEnabled) {
+      // First click: Enable the extension for this tab
+      console.log(`⚡ FIRST CLICK - Enabling extension for tab ${tab.id}`);
+      enableTab(tab.id);
+
+      // Enable sidepanel for this specific tab SYNCHRONOUSLY (before async operations)
+      chrome.sidePanel.setOptions({
+        tabId: tab.id,
+        path: 'sidepanel.html',
+        enabled: true
+      }).then(() => {
+        console.log(`✅ Sidepanel enabled for tab ${tab.id}`);
+      }).catch((error) => {
+        console.error(`Failed to enable sidepanel for tab ${tab.id}:`, error);
+      });
+
+      // Open the sidepanel IMMEDIATELY while still in user gesture context
+      chrome.sidePanel.open({ tabId: tab.id }).then(() => {
+        console.log(`✅ Sidepanel opened for tab ${tab.id}: ${tab.url}`);
+      }).catch((error) => {
+        console.error('❌ Failed to open sidepanel:', error);
+      });
+
+      // Inject content script in the background (don't await - let it happen async)
+      injectContentScript(tab.id);
+    } else {
+      // Subsequent clicks: Just open the sidepanel
+      chrome.sidePanel.open({ tabId: tab.id }).then(() => {
+        console.log(`✅ Sidepanel opened for tab ${tab.id}: ${tab.url}`);
+      }).catch((error) => {
+        console.error('❌ Failed to open sidepanel:', error);
+      });
+    }
   }
 });
+
+// Initialize sidepanel options on extension install/startup
+chrome.runtime.onInstalled.addListener(() => {
+  initializeSidepanel();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  initializeSidepanel();
+});
+
+// Also initialize immediately (for when service worker wakes up)
+initializeSidepanel();
 
 // Track page visits for memory
 chrome.webNavigation.onCompleted.addListener((details) => {
@@ -73,6 +298,64 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     return true;
   }
 
+  // Check if extension is enabled for current tab
+  if (request.type === 'CHECK_TAB_ENABLED') {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (tabs[0]?.id) {
+        sendResponse({ enabled: isTabEnabled(tabs[0].id) });
+      } else {
+        sendResponse({ enabled: false });
+      }
+    });
+    return true;
+  }
+
+  // Enable extension for current tab
+  if (request.type === 'ENABLE_TAB') {
+    (async () => {
+      try {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tabs[0]?.id) {
+          const tabId = tabs[0].id;
+          enableTab(tabId);
+          await injectContentScript(tabId);
+
+          // Enable sidepanel for this specific tab
+          await chrome.sidePanel.setOptions({
+            tabId,
+            path: 'sidepanel.html',
+            enabled: true
+          });
+
+          sendResponse({ success: true });
+        } else {
+          sendResponse({ success: false, error: 'No active tab found' });
+        }
+      } catch (error) {
+        sendResponse({ success: false, error: (error as Error).message });
+      }
+    })();
+    return true;
+  }
+
+  // Disable extension for current tab
+  if (request.type === 'DISABLE_TAB') {
+    (async () => {
+      try {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tabs[0]?.id) {
+          await disableTab(tabs[0].id);
+          sendResponse({ success: true });
+        } else {
+          sendResponse({ success: false, error: 'No active tab found' });
+        }
+      } catch (error) {
+        sendResponse({ success: false, error: (error as Error).message });
+      }
+    })();
+    return true;
+  }
+
   // Get browser history
   if (request.type === 'GET_HISTORY') {
     const query = request.query || '';
@@ -98,21 +381,12 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   // Get page context from content script
   // Helper function to ensure content script is injected
   async function ensureContentScript(tabId: number): Promise<void> {
-    try {
-      // Try to ping the content script
-      await chrome.tabs.sendMessage(tabId, { type: 'PING' });
-    } catch (error) {
-      try {
-        await chrome.scripting.executeScript({
-          target: { tabId },
-          files: ['content.js']
-        });
-        // Wait a bit for the script to initialize
-        await new Promise(resolve => setTimeout(resolve, 200));
-      } catch (injectError) {
-        throw injectError;
-      }
+    // Enable the tab if not already enabled
+    if (!isTabEnabled(tabId)) {
+      enableTab(tabId);
     }
+    // Inject content script
+    await injectContentScript(tabId);
   }
 
   if (request.type === 'GET_PAGE_CONTEXT') {
@@ -133,14 +407,54 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     return true;
   }
 
+  // Abort all browser operations
+  if (request.type === 'ABORT_ALL_BROWSER_OPERATIONS') {
+    const tabId = _sender.tab?.id;
+    if (tabId !== undefined) {
+      console.log(`🛑 ABORT_ALL_BROWSER_OPERATIONS received for tab ${tabId}`);
+      setTabAbortFlag(tabId, true);
+      // Reset the abort flag after a short delay to allow for new operations
+      setTimeout(() => {
+        clearTabAbortFlag(tabId);
+        console.log(`✅ Tab ${tabId} abort flag cleared - ready for new operations`);
+      }, 1000);
+    } else {
+      console.warn('⚠️ ABORT_ALL_BROWSER_OPERATIONS received but no tab ID available');
+    }
+    sendResponse({ success: true });
+    return true;
+  }
+
   // Execute action on page
   if (request.type === 'EXECUTE_ACTION') {
     (async () => {
       try {
         const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tabs[0]?.id) {
-          await ensureContentScript(tabs[0].id);
-          const response = await chrome.tabs.sendMessage(tabs[0].id, {
+        const tabId = tabs[0]?.id;
+
+        // Check if operations should be aborted for this specific tab
+        if (tabId !== undefined && getTabAbortFlag(tabId)) {
+          console.log(`⚠️ Operation aborted by user for tab ${tabId}`);
+          sendResponse({ success: false, error: 'Operation aborted by user', aborted: true });
+          return;
+        }
+
+        if (tabId) {
+          // CRITICAL: Focus the browser window before executing actions
+          // This ensures dropdowns and modals render properly (they often check document.hasFocus())
+          const tab = tabs[0];
+          if (tab?.windowId) {
+            try {
+              await chrome.windows.update(tab.windowId, { focused: true });
+              // Small delay to let OS focus propagate
+              await new Promise(resolve => setTimeout(resolve, 50));
+            } catch (focusError) {
+              console.warn('Could not focus window:', focusError);
+            }
+          }
+          
+          await ensureContentScript(tabId);
+          const response = await chrome.tabs.sendMessage(tabId, {
             type: 'EXECUTE_ACTION',
             action: request.action,
             target: request.target,
@@ -236,12 +550,48 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         }
 
         // Capture the visible tab in the current window
-        const dataUrl = await chrome.tabs.captureVisibleTab(currentWindow.id, {
+        const originalDataUrl = await chrome.tabs.captureVisibleTab(currentWindow.id, {
           format: 'png',
           quality: 80
         });
 
-        sendResponse({ success: true, screenshot: dataUrl });
+        // Get viewport dimensions from the tab
+        const viewport = await chrome.tabs.sendMessage(activeTab.id!, {
+          type: 'GET_VIEWPORT_SIZE'
+        }).catch(() => ({ width: 1280, height: 800 })); // Fallback dimensions
+
+        // Resize the screenshot BEFORE saving (so saved screenshot matches what Claude sees)
+        const resized = await resizeScreenshot(originalDataUrl);
+
+        // Check if auto-save screenshots is enabled
+        const settings = await chrome.storage.local.get(['atlasSettings']);
+        if (settings.atlasSettings?.autoSaveScreenshots) {
+          try {
+            // Generate filename with timestamp
+            const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+            const filename = `screenshot-${timestamp}.png`;
+
+            // Save the RESIZED screenshot to Downloads folder (matches what Claude sees)
+            await chrome.downloads.download({
+              url: resized.dataUrl,
+              filename: filename,
+              saveAs: false // Auto-save without prompting
+            });
+
+            console.log(`📸 Screenshot auto-saved: ${filename} (${resized.width}×${resized.height}${resized.wasResized ? ' resized' : ''})`);
+          } catch (downloadError) {
+            console.error('❌ Failed to auto-save screenshot:', downloadError);
+            // Don't fail the screenshot operation if download fails
+          }
+        }
+
+        // Send the resized screenshot along with image dimensions
+        sendResponse({
+          success: true,
+          screenshot: resized.dataUrl,
+          viewport: viewport,
+          imageSize: { width: resized.width, height: resized.height }
+        });
       } catch (error) {
         console.error('❌ Screenshot capture error:', error);
 
@@ -265,8 +615,17 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     (async () => {
       try {
         const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tabs[0]?.id) {
-          await chrome.tabs.update(tabs[0].id, { url: request.url });
+        const tabId = tabs[0]?.id;
+
+        // Check if operations should be aborted for this specific tab
+        if (tabId !== undefined && getTabAbortFlag(tabId)) {
+          console.log(`⚠️ Navigation aborted by user for tab ${tabId}`);
+          sendResponse({ success: false, error: 'Navigation aborted by user', aborted: true });
+          return;
+        }
+
+        if (tabId) {
+          await chrome.tabs.update(tabId, { url: request.url });
           sendResponse({ success: true, url: request.url });
         } else {
           sendResponse({ success: false, error: 'No active tab found' });
@@ -307,6 +666,24 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   if (request.type === 'PAGE_LOADED') {
     console.log('Page loaded:', request.url);
     return false;
+  }
+
+  // Inject content script on demand
+  if (request.type === 'INJECT_CONTENT_SCRIPT') {
+    (async () => {
+      try {
+        const tabId = request.tabId;
+        if (tabId) {
+          await injectContentScript(tabId);
+          sendResponse({ success: true });
+        } else {
+          sendResponse({ success: false, error: 'No tab ID provided' });
+        }
+      } catch (error) {
+        sendResponse({ success: false, error: (error as Error).message });
+      }
+    })();
+    return true;
   }
 });
 
