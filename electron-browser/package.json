@@ -12,16 +12,13 @@
     "package": "vite build && electron-builder --mac"
   },
   "dependencies": {
-    "@ai-sdk/google": "^2.0.23",
-    "@ai-sdk/mcp": "^0.0.5",
-    "@composio/vercel": "^0.2.14",
-    "@modelcontextprotocol/sdk": "^1.0.4",
-    "ai": "^5.0.76",
+    "@mlc-ai/web-llm": "^0.2.80",
     "electron-store": "^9.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
+    "turndown": "^7.2.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {

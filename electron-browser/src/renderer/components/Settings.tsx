@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { initializeMcpClient } from '../services/tool-router-service';
 import type { Settings as SettingsType } from '../types';
+import { getActiveModelConfig } from '../config/webllm-config';
 
 interface SettingsProps {
   settings: SettingsType | null;
@@ -9,26 +9,18 @@ interface SettingsProps {
 }
 
 const Settings = ({ settings, onSave, onClose }: SettingsProps) => {
-  const [googleApiKey, setGoogleApiKey] = useState(settings?.googleApiKey || '');
-  const [composioApiKey, setComposioApiKey] = useState(settings?.composioApiKey || '');
-  const [model, setModel] = useState(settings?.model || 'gemini-2.0-flash-exp');
+  const [enableDomMonitoring, setEnableDomMonitoring] = useState(
+    settings?.enableDomMonitoring ?? true
+  );
+  const [autoCapture, setAutoCapture] = useState(settings?.autoCapture ?? true);
+
+  const modelConfig = getActiveModelConfig();
 
   const handleSave = async () => {
-    // Initialize MCP if Composio key is provided
-    if (composioApiKey) {
-      console.log('Initializing MCP with Composio API key...');
-      try {
-        await initializeMcpClient(composioApiKey);
-        console.log('MCP initialized successfully on settings save');
-      } catch (error) {
-        console.error('Failed to initialize MCP on settings save:', error);
-      }
-    }
-
     onSave({
-      googleApiKey,
-      composioApiKey,
-      model,
+      enableDomMonitoring,
+      autoCapture,
+      modelId: modelConfig.modelId,
     });
   };
 
@@ -80,92 +72,74 @@ const Settings = ({ settings, onSave, onClose }: SettingsProps) => {
         }}
       >
         <div style={{ width: '100%', maxWidth: '600px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-          {/* Google API Key */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <label style={{ fontSize: '14px', fontWeight: 600 }}>
-              Google API Key <span style={{ color: '#dc2626' }}>*</span>
-            </label>
-            <input
-              type="password"
-              value={googleApiKey}
-              onChange={(e) => setGoogleApiKey(e.target.value)}
-              placeholder="Enter your Google API key"
-              style={{
-                padding: '10px 12px',
-                backgroundColor: '#f5f5f5',
-                color: '#1a1a1a',
-                border: '1px solid #e5e5e5',
-                borderRadius: '6px',
-                fontSize: '14px',
-              }}
-            />
-            <p style={{ fontSize: '12px', color: '#666', margin: 0 }}>
-              Required for Gemini models. Get your key from{' '}
-              <a
-                href="https://aistudio.google.com/app/apikey"
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ color: '#2563eb' }}
-              >
-                Google AI Studio
-              </a>
+          {/* Model Info */}
+          <div
+            style={{
+              padding: '16px',
+              backgroundColor: '#f9f9f9',
+              borderRadius: '8px',
+              borderLeft: '3px solid #10b981',
+            }}
+          >
+            <h3 style={{ fontSize: '14px', fontWeight: 600, marginBottom: '8px' }}>
+              Local AI Model
+            </h3>
+            <p style={{ fontSize: '13px', color: '#666', lineHeight: '1.6', margin: 0 }}>
+              <strong>Model:</strong> {modelConfig.modelId}
+              <br />
+              <strong>Type:</strong> Local inference (no API keys required)
+              <br />
+              <strong>Privacy:</strong> All processing happens on your device
             </p>
           </div>
 
-          {/* Composio API Key */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <label style={{ fontSize: '14px', fontWeight: 600 }}>
-              Composio API Key <span style={{ color: '#888', fontWeight: 400 }}>(Optional)</span>
-            </label>
-            <input
-              type="password"
-              value={composioApiKey}
-              onChange={(e) => setComposioApiKey(e.target.value)}
-              placeholder="Enter your Composio API key"
-              style={{
-                padding: '10px 12px',
-                backgroundColor: '#f5f5f5',
-                color: '#1a1a1a',
-                border: '1px solid #e5e5e5',
-                borderRadius: '6px',
-                fontSize: '14px',
-              }}
-            />
-            <p style={{ fontSize: '12px', color: '#666', margin: 0 }}>
-              Required for Tool Router mode (Chat mode with 500+ app integrations). Get your key
-              from{' '}
-              <a
-                href="https://app.composio.dev/settings"
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ color: '#2563eb' }}
-              >
-                Composio Dashboard
-              </a>
-            </p>
-          </div>
+          {/* DOM Monitoring Settings */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <h3 style={{ fontSize: '16px', fontWeight: 600, margin: 0 }}>
+              Web Page Monitoring
+            </h3>
 
-          {/* Model Selection */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <label style={{ fontSize: '14px', fontWeight: 600 }}>Gemini Model</label>
-            <select
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              style={{
-                padding: '10px 12px',
-                backgroundColor: '#f5f5f5',
-                color: '#1a1a1a',
-                border: '1px solid #e5e5e5',
-                borderRadius: '6px',
-                fontSize: '14px',
-              }}
-            >
-              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Experimental)</option>
-              <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
-              <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite</option>
-            </select>
-            <p style={{ fontSize: '12px', color: '#666', margin: 0 }}>
-              Recommended: Gemini 2.0 Flash for best performance
+            {/* Enable DOM Monitoring */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <input
+                type="checkbox"
+                id="enableDomMonitoring"
+                checked={enableDomMonitoring}
+                onChange={(e) => setEnableDomMonitoring(e.target.checked)}
+                style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+              />
+              <label htmlFor="enableDomMonitoring" style={{ fontSize: '14px', fontWeight: 500, cursor: 'pointer' }}>
+                Enable real-time DOM monitoring
+              </label>
+            </div>
+            <p style={{ fontSize: '12px', color: '#666', margin: '-8px 0 0 30px' }}>
+              Monitor webpage changes and provide context to the AI assistant
+            </p>
+
+            {/* Auto-capture */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <input
+                type="checkbox"
+                id="autoCapture"
+                checked={autoCapture}
+                onChange={(e) => setAutoCapture(e.target.checked)}
+                disabled={!enableDomMonitoring}
+                style={{ width: '18px', height: '18px', cursor: enableDomMonitoring ? 'pointer' : 'not-allowed' }}
+              />
+              <label
+                htmlFor="autoCapture"
+                style={{
+                  fontSize: '14px',
+                  fontWeight: 500,
+                  cursor: enableDomMonitoring ? 'pointer' : 'not-allowed',
+                  color: enableDomMonitoring ? '#1a1a1a' : '#999'
+                }}
+              >
+                Auto-capture page snapshots
+              </label>
+            </div>
+            <p style={{ fontSize: '12px', color: '#666', margin: '-8px 0 0 30px' }}>
+              Automatically capture page content when significant changes are detected
             </p>
           </div>
 
@@ -179,18 +153,24 @@ const Settings = ({ settings, onSave, onClose }: SettingsProps) => {
             }}
           >
             <h3 style={{ fontSize: '14px', fontWeight: 600, marginBottom: '8px' }}>
-              About Atlas Browser
+              About Atlas Browser (WebLLM Edition)
             </h3>
             <p style={{ fontSize: '13px', color: '#666', lineHeight: '1.6', margin: 0 }}>
-              Atlas Browser provides two modes:
+              Atlas Browser now runs completely offline using WebLLM for local AI inference.
               <br />
               <br />
-              <strong>Chat Mode:</strong> AI assistant with Composio Tool Router integration for
-              accessing 500+ apps (Gmail, Slack, GitHub, etc.)
+              <strong>Features:</strong>
+              <br />
+              • Privacy-first: All AI processing happens locally on your device
+              <br />
+              • No API keys required
+              <br />
+              • Real-time webpage monitoring and context awareness
+              <br />
+              • Read-only AI copilot for browsing assistance
               <br />
               <br />
-              <strong>Web Mode:</strong> Browser automation powered by Gemini Computer Use for
-              visual web interaction (screenshots, clicks, typing, navigation)
+              <strong>First Launch:</strong> The AI model will download once (~2-3GB) and cache locally.
             </p>
           </div>
         </div>
@@ -209,16 +189,16 @@ const Settings = ({ settings, onSave, onClose }: SettingsProps) => {
         <div style={{ width: '100%', maxWidth: '600px' }}>
           <button
             onClick={handleSave}
-            disabled={!googleApiKey}
             style={{
               width: '100%',
               padding: '12px',
-              backgroundColor: googleApiKey ? '#1a1a1a' : '#f5f5f5',
-              color: googleApiKey ? '#ffffff' : '#999',
+              backgroundColor: '#1a1a1a',
+              color: '#ffffff',
               border: 'none',
               borderRadius: '8px',
               fontSize: '14px',
               fontWeight: 600,
+              cursor: 'pointer',
             }}
           >
             Save Settings

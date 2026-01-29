@@ -12,25 +12,14 @@ export interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  mode: 'chat' | 'web';
   timestamp?: number;
-  toolCalls?: ToolCall[];
+  pageContext?: string; // DOM snapshot/context at time of message
 }
 
 export interface Settings {
-  googleApiKey: string;
-  composioApiKey?: string;
-  model: string;
-}
-
-export interface BrowserAction {
-  type: 'navigate' | 'click' | 'type' | 'scroll' | 'screenshot';
-  url?: string;
-  x?: number;
-  y?: number;
-  text?: string;
-  direction?: 'up' | 'down';
-  amount?: number;
+  enableDomMonitoring?: boolean;
+  autoCapture?: boolean;
+  modelId?: string;
 }
 
 // SECURITY: Zod schemas for validating data from localStorage
@@ -48,15 +37,14 @@ export const MessageSchema = z.object({
   id: z.string(),
   role: z.enum(['user', 'assistant']),
   content: z.string(),
-  mode: z.enum(['chat', 'web']),
   timestamp: z.number().optional(),
-  toolCalls: z.array(ToolCallSchema).optional(),
+  pageContext: z.string().optional(),
 });
 
 export const ChatHistorySchema = z.array(MessageSchema);
 
 export const SettingsSchema = z.object({
-  googleApiKey: z.string(),
-  composioApiKey: z.string().optional(),
-  model: z.string(),
+  enableDomMonitoring: z.boolean().optional(),
+  autoCapture: z.boolean().optional(),
+  modelId: z.string().optional(),
 });
